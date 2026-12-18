@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Architecture review for chronos</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+</script>
+<style>
+  .seam { border-style: dashed; }
+  .deep { background: linear-gradient(135deg, #0f172a, #1e293b); color: #e2e8f0; }
+  .label { font-size: .68rem; text-transform: uppercase; letter-spacing: .08em; }
+  .diag { min-height: 320px; }
+  .mermaid { display:flex; justify-content:center; }
+  .amend { border-left: 4px solid #0284c7; background: #f0f9ff; color: #0c4a6e; }
+  .amended { box-shadow: inset 0 -2px 0 #38bdf8; }
+  .was { text-decoration: line-through; opacity: .55; }
+</style>
+</head>
+<body class="bg-stone-50 text-slate-900 font-sans">
+<main class="max-w-6xl mx-auto px-6 py-12 space-y-14">
+
+<header class="space-y-4">
+  <h1 class="font-serif text-4xl">Architecture review: Chronos</h1>
+  <p class="text-sm text-slate-500">2026-12-18 · hot spot: <code>source/extension.js</code> (26 of the last 40 commits) · scope: the <code>Chronos</code> indicator class</p>
+  <div class="flex flex-wrap gap-5 text-xs text-slate-600">
+    <span class="flex items-center gap-2"><span class="inline-block w-5 h-4 border-2 border-slate-500 bg-white"></span>module</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-8 border-t-2 border-dashed border-slate-500"></span>seam</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-8 border-t-2 border-red-600"></span>leakage</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-5 h-4 deep rounded-sm"></span>deep module</span>
+    <span class="flex items-center gap-2"><span class="inline-block w-5 h-4 amend"></span>amendment</span>
+    <span class="flex items-center gap-2"><span class="amended">underlined</span> / <span class="was">struck</span> = amended / superseded</span>
+  </div>
+  <p class="amend rounded px-4 py-3 text-sm max-w-4xl">
+    <strong>Amended 2026-12-18</strong> after the logic review
+    (<a class="underline" href="logic-review-2026-12-18.md">logic-review-2026-12-18.md</a>, tasks <code>CHR-NN</code>).
+    The review found defects that sit inside these modules. Amendments
+    <a class="underline" href="#amendments">A–E</a> change the proposed interfaces so the refactors
+    remove those defects instead of carrying them over. The original text is kept: superseded
+    parts are <span class="was">struck</span>, and changed ones are <span class="amended">underlined</span>.
+  </p>
+</header>
+
+<section id="candidates" class="space-y-16">
+
+<!-- ============ 1. ALARMS ============ -->
+<article id="alarms" class="rounded-xl border border-slate-200 bg-white p-8 space-y-6 shadow-sm">
+  <div class="flex flex-wrap items-center gap-3">
+    <h2 class="font-serif text-2xl">1 · Give each alarm its own deep module</h2>
+    <span class="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800">Strong</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700">in-process</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-600">
+    <li>source/extension.js:42-58 — eight alarm fields on <code>Chronos</code></li>
+    <li>source/extension.js:174 beginWorkingStretch · 310 onTick · 420 isStartAlarmEligible · 448 needsTick · 459 getStartDeadline · 497 checkGoalAlarm · 572 onPause · 810-867 notification actions</li>
+  </ul>
+
+  <div class="grid md:grid-cols-2 gap-6">
+    <div class="rounded-lg border border-slate-200 p-4 diag">
+      <div class="label text-slate-500 mb-2">Before: state spread over one class, written from 7 places</div>
+      <pre class="mermaid">
+flowchart LR
+  T[onTick] --> F1[(_breakDeadline)]
+  T --> F2[(_startAlarmFired<br/>_startDeadline)]
+  T --> F3[(_goalFired<br/>_goalDeadline<br/>_lastGoalTracked)]
+  P[onPause] --> F1
+  P --> F4[(_pauseStartTime)]
+  W[beginWorkingStretch] --> F1
+  W --> F2
+  W --> F4
+  N[notification<br/>Postpone actions] -.-> F1
+  N -.-> F2
+  N -.-> F3
+  I[_init] -.-> F3
+  NT[needsTick<br/>table in a comment] --> F2
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#991b1b;
+  class N,I,NT leak
+  linkStyle 8,9,10,11 stroke:#dc2626,stroke-width:2px
+      </pre>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4 diag flex flex-col gap-3">
+      <div class="label text-slate-500">After: three alarm modules behind one shared interface</div>
+      <div class="rounded border-2 border-slate-400 px-3 py-2 text-xs font-mono bg-stone-50">
+        Chronos pass: <span class="text-slate-500">for alarm of alarms → alarm.onPass(instant)</span><br/>
+        needsTick = alarms.some(a =&gt; a.needsTick(instant))<br/>
+        <span class="amended">after candidate 3: nextWake = min(a.nextWakeAt(instant)) <span class="text-sky-700">(C)</span></span>
+      </div>
+      <div class="border-t-2 border-dashed border-slate-400 relative"><span class="absolute -top-3 right-0 bg-white px-1 label text-slate-400">seam</span></div>
+      <div class="grid grid-cols-3 gap-2 flex-1">
+        <div class="deep rounded-lg p-3 flex flex-col">
+          <div class="label text-emerald-300">Break alarm</div>
+          <div class="text-[11px] mt-2 opacity-70">working stretch · deadline · postpone</div>
+        </div>
+        <div class="deep rounded-lg p-3 flex flex-col">
+          <div class="label text-emerald-300">Start alarm</div>
+          <div class="text-[11px] mt-2 opacity-70">timeframe · anchor · fired-once-per-idle · not-today · poll</div>
+        </div>
+        <div class="deep rounded-lg p-3 flex flex-col">
+          <div class="label text-emerald-300">Goal alarm</div>
+          <div class="text-[11px] mt-2 opacity-70"><span class="was">tick tolerance · step vs jump</span> · <span class="amended">counterJumped() resync</span> · re-arm</div>
+        </div>
+      </div>
+      <div class="text-[11px] font-mono text-slate-500">each: onPass(instant) · stretchBegan(t) · paused(t) · needsTick(instant) · <span class="amended">withdraw() · destroy()</span><br/>
+        <span class="amended">goal also: counterJumped(tracked) · built with: notify(body, actions) port</span></div>
+    </div>
+  </div>
+
+  <div class="grid md:grid-cols-3 gap-6 text-sm">
+    <div><div class="label text-slate-500 mb-1">Problem</div>Each alarm's state lives on <code>Chronos</code> and is changed from the pass, from pause/resume and from the notification actions. <code>needsTick()</code> carries a comment table warning that any new consumer "will quietly fail while paused" unless it is added there by hand.</div>
+    <div><div class="label text-slate-500 mb-1">Solution</div>Move each alarm into its own module that owns its fields, its fire rule, its postpone action and the answer to "do I need a tick?". <code>Chronos</code> forwards lifecycle events to the alarms and asks them for that answer.</div>
+    <div><div class="label text-slate-500 mb-1">Wins</div>
+      <ul class="list-disc pl-4 space-y-0.5">
+        <li>Locality: each alarm's rules live in one module</li>
+        <li>The needsTick table goes away</li>
+        <li>The Gotcha 8 hoisting trap becomes internal</li>
+        <li>Testable headless with a fake instant <span class="amended">and a fake <code>notify</code> port (A)</span></li>
+        <li>Postpone stops reaching into fields</li>
+        <li>Leverage: a fourth alarm plugs in</li>
+      </ul></div>
+  </div>
+  <div class="rounded border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">Keeps the AGENTS.md rules: one instant per pass, the instant is never stored, and <code>isStartAlarmEligible</code> is never hoisted. They become invariants inside the Start alarm module instead of conventions every caller has to follow.</div>
+  <div class="amend rounded px-4 py-3 text-sm space-y-1">
+    <div class="label">Amendments A · B · E — from the logic review</div>
+    <ul class="list-disc pl-5 space-y-1">
+      <li><strong>A. Each alarm owns its notification</strong> (CHR-01, CHR-05, CHR-15).
+        <ul class="list-disc pl-5">
+          <li>Today, notification actions outlive the indicator. After a lock and unlock, clicking <em>Start</em> throws on a nulled <code>_settings</code>.</li>
+          <li>A stale <em>Postpone</em> re-arms an alarm for a state that has already gone.</li>
+          <li>Fix: <code>withdraw()</code> runs on <code>stretchBegan</code>, on <code>paused</code> where relevant, and on <code>destroy()</code>. Each action checks its state before it acts. Postpone options are built in the module and drop zero.</li>
+          <li>Posting goes through an injected <code>notify(body, actions)</code> port backed by one shared Chronos <code>MessageTray.Source</code>. Without the port, the "testable headless" win does not hold, because importing <code>messageTray.js</code> fails at link time outside the Shell.</li>
+        </ul></li>
+      <li><strong>B. The goal alarm resyncs on cause, not on step size</strong> (CHR-10).
+        <ul class="list-disc pl-5">
+          <li><code>TICK_TOLERANCE</code> loses the alarm when a <code>PRIORITY_LOW</code> tick arrives more than 5 s late at the crossing. It also blocks any longer tick.</li>
+          <li>Whoever moves the counter calls <code>counterJumped(tracked)</code>: rollover, reset, recovery, or an external write. Every other movement is accumulation.</li>
+          <li>Chronos makes the calls until candidate 2 exists; after that, the counter emits them. Do not port the tolerance.</li>
+        </ul></li>
+      <li><strong>E. Idempotent <code>destroy()</code></strong> on every module, called from <code>Chronos.destroy()</code> (CHR-19, Gotcha 7).</li>
+    </ul>
+    <div>Scheduling stays on <code>needsTick</code> in this step. Amendment C converts it to <code>nextWakeAt</code> together with candidate 3, so this refactor leaves the <code>tick-scheduling</code> spec untouched.</div>
+  </div>
+</article>
+
+<!-- ============ 2. TRACKED TIME ============ -->
+<article id="counter" class="rounded-xl border border-slate-200 bg-white p-8 space-y-6 shadow-sm">
+  <div class="flex flex-wrap items-center gap-3">
+    <h2 class="font-serif text-2xl">2 · Deepen the tracked-time counter</h2>
+    <span class="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-100 text-emerald-800">Strong</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700">local-substitutable (GSettings memory backend)</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-600">
+    <li>source/extension.js:109-136 recovery in _init · 262 rollover · 486 getTrackedSeconds · 553 storeCountedTime · 572-614 onPause/onResume/onReset · 632-651 destroy</li>
+  </ul>
+
+  <div class="grid md:grid-cols-2 gap-6">
+    <div class="rounded-lg border border-slate-200 p-4 diag">
+      <div class="label text-slate-500 mb-3">Before: the cross-section of a "resume" touches every layer</div>
+      <div class="space-y-1.5 text-xs">
+        <div class="h-9 border-l-4 border-red-500 bg-red-50 px-3 flex items-center justify-between"><span>_startTime (null = paused)</span><span class="text-red-700">written in 6 methods</span></div>
+        <div class="h-9 border-l-4 border-red-500 bg-red-50 px-3 flex items-center justify-between"><span>state-tracked-time</span><span class="text-red-700">set in 4 methods</span></div>
+        <div class="h-9 border-l-4 border-slate-400 bg-slate-50 px-3 flex items-center justify-between"><span>state-paused</span><span class="text-slate-500">onPause / onResume / destroy</span></div>
+        <div class="h-9 border-l-4 border-slate-400 bg-slate-50 px-3 flex items-center justify-between"><span>state-pause-start-time</span><span class="text-slate-500">_init recovery / destroy</span></div>
+        <div class="h-9 border-l-4 border-slate-400 bg-slate-50 px-3 flex items-center justify-between"><span>split at midnight</span><span class="text-slate-500">rollover</span></div>
+        <div class="h-9 border-l-4 border-slate-400 bg-slate-50 px-3 flex items-center justify-between"><span>2-minute flush</span><span class="text-slate-500">onTick</span></div>
+        <div class="h-9 border-l-4 border-red-500 bg-red-50 px-3 flex items-center justify-between"><span>"call order matters" comments</span><span class="text-red-700">_init:117, :123</span></div>
+      </div>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4 diag flex flex-col">
+      <div class="label text-slate-500 mb-3">After: one band, one interface</div>
+      <div class="deep rounded-lg flex-1 p-5 flex flex-col justify-between">
+        <div>
+          <div class="label text-emerald-300">Tracked-time counter</div>
+          <div class="font-mono text-xs mt-3 space-y-1">
+            <div>isPaused · read(t)</div>
+            <div>start(t) · pause(t) · flush(t)</div>
+            <div>reset(value, t, {start})</div>
+            <div>splitAt(t) → closing total</div>
+            <div>recover(t) · persist(t, <span class="was">keepRunning</span> <span class="amended">{locked}</span>)</div>
+            <div class="amended">onJump(cb) → counterJumped · own-write vs external-write</div>
+          </div>
+        </div>
+        <div class="text-[11px] opacity-50 mt-4">inside: _startTime, the four state-* keys, backdating, the flush cadence, the clamp to _startTime</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid md:grid-cols-3 gap-6 text-sm">
+    <div><div class="label text-slate-500 mb-1">Problem</div>The counter's invariants are spread across the class: paused means <code>_startTime === null</code>, a flush moves the start, and recovery has to backdate, then roll over, then flush, in that order. Every path that changes time has to repeat them.</div>
+    <div><div class="label text-slate-500 mb-1">Solution</div>A counter module that owns the running start and the <code>state-*</code> keys and takes <code>t</code> on every call. <code>Chronos</code> only says what happened: started, paused, reset, a new day began, shutting down.</div>
+    <div><div class="label text-slate-500 mb-1">Wins</div>
+      <ul class="list-disc pl-4 space-y-0.5">
+        <li>Locality: one owner of tracked time</li>
+        <li>Recovery ordering lives inside the module</li>
+        <li>Headless gjs tests, no nested Shell</li>
+        <li>Interface is the test surface</li>
+        <li>Gotchas 2, 3, 5, 6 shrink to one module</li>
+      </ul></div>
+  </div>
+  <div class="amend rounded px-4 py-3 text-sm space-y-1">
+    <div class="label">Amendment — from the logic review</div>
+    <ul class="list-disc pl-5 space-y-1">
+      <li><strong>Tell its own writes from external ones</strong> (CHR-07, <em>decision pending</em>).
+        <ul class="list-disc pl-5">
+          <li>Today, a tracked-time edit in prefs lands on top of up to 2 minutes of unflushed time. A read-modify-write in the flush can also overwrite a prefs edit.</li>
+          <li>The counter is the only writer, so it can remember its last write. A <code>changed::state-tracked-time</code> carrying any other value is external, and the counter rebases its running start to now.</li>
+        </ul></li>
+      <li><strong>Emit jumps</strong> (amendment B): rollover, reset, recovery and external writes call <code>onJump</code>, which feeds the goal alarm's <code>counterJumped()</code>.</li>
+      <li><strong><code>persist(t, {locked})</code></strong> (CHR-09, <em>decision pending</em>).
+        <ul class="list-disc pl-5">
+          <li>Today, "pause while locked = off" also credits logouts, shutdowns and a disabled extension as work.</li>
+          <li>The caller passes the reason, from <code>Main.sessionMode</code>, so the counter stays Shell-free.</li>
+        </ul></li>
+      <li><strong>One "start" path</strong> (CHR-06): <code>reset(value, t, {start})</code> reuses <code>start(t)</code>, so <code>state-paused</code> is persisted. Today, Restart from paused skips that write.</li>
+      <li><strong>Sleep</strong> (CHR-08): with no lock, a suspend counts as work. The counter's <code>pause</code>/<code>start</code> are the hooks a logind <code>PrepareForSleep</code> handler calls.</li>
+      <li>The missing <em>tracking</em> OpenSpec capability is written as part of this refactor, and doubles as the counter's test list.</li>
+    </ul>
+  </div>
+</article>
+
+<!-- ============ 3. WAKEUPS ============ -->
+<article id="wakeups" class="rounded-xl border border-slate-200 bg-white p-8 space-y-6 shadow-sm">
+  <div class="flex flex-wrap items-center gap-3">
+    <h2 class="font-serif text-2xl">3 · One wakeup module for tick, poll and midnight</h2>
+    <span class="px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-800">Worth exploring</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700">ports &amp; adapters (GLib main loop · fake clock)</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-600">
+    <li>source/extension.js:195 _ensureTick · 206 _ensurePoll · 234 _ensureMidnightTimer · 347-351 onTick tail · 624-628 onChangeSettings · 634-645 destroy</li>
+  </ul>
+
+  <div class="grid md:grid-cols-2 gap-6">
+    <div class="rounded-lg border border-slate-200 p-4 diag">
+      <div class="label text-slate-500 mb-3">Before: interface ≈ implementation (mass diagram)</div>
+      <div class="flex items-end gap-10 h-80 justify-center">
+        <div class="text-center"><div class="w-24 bg-red-200 border border-red-400" style="height:190px"></div><div class="label mt-1 text-slate-500">interface</div><div class="text-[10px] text-slate-500 w-32">3 source ids, "remove only from own callback", priority/interval order, arm from 7 sites, release in destroy</div></div>
+        <div class="text-center"><div class="w-24 bg-slate-300 border border-slate-400" style="height:210px"></div><div class="label mt-1 text-slate-500">implementation</div><div class="text-[10px] text-slate-500 w-32">≈ 70 lines</div></div>
+      </div>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4 diag">
+      <div class="label text-slate-500 mb-3">After: small interface, two adapters</div>
+      <div class="flex items-end gap-10 h-40 justify-center">
+        <div class="text-center"><div class="w-24 bg-emerald-200 border border-emerald-500" style="height:40px"></div><div class="label mt-1 text-slate-500">interface</div><div class="text-[10px] font-mono text-slate-500 w-32">reschedule() · destroy()<br/><span class="amended">consumers: nextWakeAt(instant)</span></div></div>
+        <div class="text-center"><div class="w-24 deep" style="height:150px"></div><div class="label mt-1 text-slate-500">implementation</div></div>
+      </div>
+      <div class="mt-4 flex gap-3 justify-center text-xs">
+        <span class="border-2 border-dashed border-slate-400 rounded px-2 py-1">GLib timeouts adapter</span>
+        <span class="border-2 border-dashed border-slate-400 rounded px-2 py-1">fake-clock adapter (tests)</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid md:grid-cols-3 gap-6 text-sm">
+    <div><div class="label text-slate-500 mb-1">Problem</div>Three hand-written GLib sources, each with its own null-field bookkeeping and its own arm/disarm sites. The traps behind Gotcha 9 and the "never <code>Source.remove</code> from your own callback" rule have to be known by every editor.</div>
+    <div><div class="label text-slate-500 mb-1">Solution</div><span class="was">A wakeup module that is given <code>needsTick</code>, <code>needsPoll</code> and the next midnight, and picks which source runs.</span> <span class="amended">A wakeup module that asks every consumer for <code>nextWakeAt(instant)</code> and arms <strong>one</strong> one-shot source for <code>min(…, now + 60 s)</code> (amendment C).</span> Callers say <code>reschedule()</code> when something has changed.</div>
+    <div><div class="label text-slate-500 mb-1">Wins</div>
+      <ul class="list-disc pl-4 space-y-0.5">
+        <li>Real seam: GLib plus a fake clock</li>
+        <li>tick-scheduling spec testable in-process</li>
+        <li>GLib traps confined to one adapter</li>
+        <li>Most valuable after candidate 1</li>
+        <li class="amended">No 1 Hz tick while waiting or with seconds hidden (C)</li>
+      </ul></div>
+  </div>
+  <div class="amend rounded px-4 py-3 text-sm space-y-1">
+    <div class="label">Amendments C · D — from the logic review</div>
+    <ul class="list-disc pl-5 space-y-1">
+      <li><strong>C. One source driven by the next event</strong> (CHR-11, CHR-12, CHR-13, and the wake half of CHR-08).
+        <ul class="list-disc pl-5">
+          <li><em>Start-alarm delay:</em> today, each pause inside the window runs the 1 Hz tick for the whole delay, about 9 GSettings reads a second, which breaks Gotcha 10.</li>
+          <li><em>The 60 s poll</em> runs on after the window closes or the alarm fires.</li>
+          <li><em>Seconds hidden:</em> the tick still runs every second while counting.</li>
+          <li><em>Midnight:</em> the one-shot runs on the monotonic clock, so after an unlocked suspend the daily reset lands late.</li>
+          <li>Fix: the label, the flush, midnight and each alarm (candidate 1's <code>needsTick</code>, replaced) report <code>nextWakeAt</code>. One source sleeps until the earliest of them, capped at 60 s.</li>
+          <li>The cap keeps <code>tick-scheduling</code> spec :56, which re-derives the time of day on every wake rather than counting down to a precomputed moment. It also makes suspend, timezone and DST changes self-correcting.</li>
+          <li>The poll, the midnight timer and the <code>needsTick</code> comment table all disappear.</li>
+          <li>This needs amendment B first, so the goal alarm no longer depends on tick cadence.</li>
+        </ul></li>
+      <li><strong>D. Survive a throwing consumer</strong> (CHR-03). GJS removes a source whose callback throws; this was checked. Today that leaves <code>_timeout</code> non-null, so the tick is never re-armed and the label freezes. The adapter clears its source id in a <code>finally</code> and re-arms itself.</li>
+    </ul>
+  </div>
+  <div class="rounded border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">Teardown rule (Gotcha 7): the module's release method has to be named <code>destroy()</code> and be called from <code>Chronos.destroy()</code>, or EGO-L-002/003/004 won't see it.</div>
+</article>
+
+<!-- ============ 4. SESSION LOG ============ -->
+<article id="log" class="rounded-xl border border-slate-200 bg-white p-8 space-y-6 shadow-sm">
+  <div class="flex flex-wrap items-center gap-3">
+    <h2 class="font-serif text-2xl">4 · Pull the state log into its own module</h2>
+    <span class="px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-800">Worth exploring</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700">local-substitutable (temp HOME)</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-600">
+    <li>source/extension.js:106-107 _init · 654-661 destroy · 671 getLogFile · 688 truncateLog · 752 logging · 770 writeLogLine · 781 flushLog</li>
+  </ul>
+
+  <div class="grid md:grid-cols-2 gap-6">
+    <div class="rounded-lg border border-slate-200 p-4 diag">
+      <div class="label text-slate-500 mb-2">Before: the pending-queue protocol is visible to Chronos</div>
+      <pre class="mermaid">
+flowchart TB
+  init[_init] -->|"_pendingLog = []"| q[(_pendingLog)]
+  init --> tr[truncateLog]
+  tr -->|done| fl[flushLog]
+  fl --> q
+  lg[logging] --> q
+  lg --> wl[writeLogLine]
+  wl --> st[(_logOutputStream)]
+  ds[destroy] -->|"if _pendingLog !== null"| fl
+  ds -->|close| st
+  tr -.->|"_settings === null?"| ds
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#991b1b;
+  class init,ds leak
+      </pre>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4 diag flex flex-col">
+      <div class="label text-slate-500 mb-2">After: the call graph collapses into one module</div>
+      <div class="flex-1 deep rounded-lg p-5 relative">
+        <div class="label text-emerald-300">State log</div>
+        <div class="font-mono text-xs mt-2">new StateLog(settings) · write(event, text) · destroy()</div>
+        <div class="grid grid-cols-2 gap-2 mt-5 opacity-40 text-[11px]">
+          <div class="border border-slate-500 rounded px-2 py-1">truncate (async)</div>
+          <div class="border border-slate-500 rounded px-2 py-1">pending queue</div>
+          <div class="border border-slate-500 rounded px-2 py-1"><span class="was">append stream</span> <span class="amended">async append queue</span></div>
+          <div class="border border-slate-500 rounded px-2 py-1">"init" first</div>
+          <div class="border border-slate-500 rounded px-2 py-1">late-callback guard</div>
+          <div class="border border-slate-500 rounded px-2 py-1">ISO timestamp</div>
+          <div class="border border-sky-400 rounded px-2 py-1 amended">write() never throws</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid md:grid-cols-3 gap-6 text-sm">
+    <div><div class="label text-slate-500 mb-1">Problem</div>The log's queue-until-truncated protocol is spread across <code>_init</code> and <code>destroy()</code>. The async callback checks <code>this._settings === null</code> to tell whether the indicator has been torn down.</div>
+    <div><div class="label text-slate-500 mb-1">Solution</div>A state-log module that owns truncation, the queue, the stream and its own teardown flag. <code>Chronos</code> passes in already-formatted tracked time.</div>
+    <div><div class="label text-slate-500 mb-1">Wins</div>
+      <ul class="list-disc pl-4 space-y-0.5">
+        <li>Locality: log-truncation spec, one place</li>
+        <li><code>Chronos.destroy</code> drops 8 lines</li>
+        <li>File I/O testable without the Shell</li>
+      </ul></div>
+  </div>
+  <div class="amend rounded px-4 py-3 text-sm space-y-1">
+    <div class="label">Amendment — from the logic review</div>
+    <ul class="list-disc pl-5 space-y-1">
+      <li><strong><code>write()</code> never throws</strong> (CHR-03).
+        <ul class="list-disc pl-5">
+          <li>Today, an unwritable <code>~/timeTrack.log</code> throws out of <code>logging()</code> in the middle of <code>onPause</code>, <code>rollover</code> (inside the tick) and <code>destroy()</code>.</li>
+          <li>The result is a half-applied pause, a dead tick (see D), or a teardown that stops early.</li>
+          <li>Errors are caught and reported once, and the stream is dropped so a later write retries.</li>
+        </ul></li>
+      <li><strong>Append asynchronously</strong> (CHR-14).
+        <ul class="list-disc pl-5">
+          <li>Truncation is async for EGO-X-004, yet every entry is a synchronous <code>append_to</code> plus <code>write_bytes</code> on the compositor thread.</li>
+          <li>Drain the existing pending queue with <code>append_to_async</code> and <code>write_bytes_async</code>, one write in flight at a time.</li>
+          <li><code>destroy()</code> flushes synchronously, because it has nowhere left to wait.</li>
+        </ul></li>
+      <li>This candidate can be done at any time after the Phase 0 try/catch, independently of 1–3.</li>
+    </ul>
+  </div>
+</article>
+
+<!-- ============ 5. LOCAL DAY ============ -->
+<article id="localday" class="rounded-xl border border-slate-200 bg-white p-8 space-y-6 shadow-sm">
+  <div class="flex flex-wrap items-center gap-3">
+    <h2 class="font-serif text-2xl">5 · Share the local-day encoding between extension and prefs</h2>
+    <span class="px-2 py-0.5 rounded text-xs font-semibold bg-slate-200 text-slate-700">Speculative</span>
+    <span class="px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700">in-process</span>
+  </div>
+  <ul class="font-mono text-sm text-slate-600">
+    <li>source/extension.js:18-24, 376 getLocalDay · source/prefs.js:265-270 copy ("which prefs cannot import")</li>
+  </ul>
+  <div class="grid md:grid-cols-2 gap-6">
+    <div class="rounded-lg border border-slate-200 p-4 h-44">
+      <div class="label text-slate-500 mb-3">Before</div>
+      <div class="flex gap-6 justify-center items-center h-28">
+        <div class="border-2 border-slate-400 rounded p-3 text-xs">extension.js<br/><span class="font-mono text-red-700">YYYYMMDD #1</span></div>
+        <div class="text-red-600 text-xl">≠?</div>
+        <div class="border-2 border-slate-400 rounded p-3 text-xs">prefs.js<br/><span class="font-mono text-red-700">YYYYMMDD #2</span></div>
+      </div>
+    </div>
+    <div class="rounded-lg border border-slate-200 p-4 h-44">
+      <div class="label text-slate-500 mb-3">After</div>
+      <div class="flex flex-col items-center gap-2">
+        <div class="flex gap-6 text-xs"><div class="border-2 border-slate-400 rounded px-3 py-1">extension.js</div><div class="border-2 border-slate-400 rounded px-3 py-1">prefs.js</div></div>
+        <div class="text-slate-400">↓ ↓</div>
+        <div class="deep rounded px-4 py-2 text-xs font-mono">localDay(date) · secondsOfDay(date) · uintTime(ms)</div>
+      </div>
+    </div>
+  </div>
+  <div class="grid md:grid-cols-3 gap-6 text-sm">
+    <div><div class="label text-slate-500 mb-1">Problem</div>The encoding for <code>state-daily-reset-day</code> and <code>state-start-alarm-dismissed</code> is written out twice. The prefs comment gives the reason as an import limit, but that limit only applies to Shell resources.</div>
+    <div><div class="label text-slate-500 mb-1">Solution</div>A plain module with no Shell imports that both <code>extension.js</code> and <code>prefs.js</code> import.</div>
+    <div><div class="label text-slate-500 mb-1">Wins</div><ul class="list-disc pl-4"><li>One encoding, can't drift</li><li>Small: fails the deletion test for depth</li></ul></div>
+  </div>
+  <div class="amend rounded px-4 py-3 text-sm">
+    <div class="label mb-1">Note — from the logic review</div>
+    The logic review found no defect in either copy of the encoding, so this stays speculative and
+    nothing depends on it. If amendment C lands, this plain module is a natural home for a
+    <code>nextMidnight(date)</code> helper that the wakeup module's midnight consumer needs.
+  </div>
+</article>
+
+</section>
+
+<section id="amendments" class="rounded-xl border border-sky-200 bg-white p-8 space-y-4 shadow-sm">
+  <h2 class="font-serif text-2xl">Amendments from the logic review</h2>
+  <p class="text-sm text-slate-600">Each row is described in full under its candidate above, and in
+    <a class="underline" href="logic-review-2026-12-18.md#proposed-amendments-to-the-architecture-review">logic-review-2026-12-18.md</a>.</p>
+  <table class="w-full text-sm">
+    <thead class="text-left label text-slate-500"><tr><th class="py-1 pr-4">#</th><th class="pr-4">Candidate</th><th class="pr-4">Change</th><th>Fixes</th></tr></thead>
+    <tbody class="divide-y divide-slate-100">
+      <tr><td class="py-1.5 pr-4 font-semibold">A</td><td class="pr-4"><a class="underline" href="#alarms">1</a></td><td class="pr-4">Alarm owns its notification: <code>withdraw()</code>, state-checked actions, injected <code>notify</code> port</td><td>CHR-01, 05, 15</td></tr>
+      <tr><td class="py-1.5 pr-4 font-semibold">B</td><td class="pr-4"><a class="underline" href="#alarms">1</a>, <a class="underline" href="#counter">2</a></td><td class="pr-4">Goal resyncs on <code>counterJumped()</code>, not on step size; drop <code>TICK_TOLERANCE</code></td><td>CHR-10</td></tr>
+      <tr><td class="py-1.5 pr-4 font-semibold">C</td><td class="pr-4"><a class="underline" href="#wakeups">3</a>, <a class="underline" href="#alarms">1</a></td><td class="pr-4"><code>needsTick</code> → <code>nextWakeAt</code>; one one-shot source capped at 60 s replaces the tick, the poll and the midnight timer</td><td>CHR-11, 12, 13, 08</td></tr>
+      <tr><td class="py-1.5 pr-4 font-semibold">D</td><td class="pr-4"><a class="underline" href="#wakeups">3</a></td><td class="pr-4">Adapter clears its source id in a <code>finally</code> and re-arms itself after a consumer throws</td><td>CHR-03</td></tr>
+      <tr><td class="py-1.5 pr-4 font-semibold">E</td><td class="pr-4">all</td><td class="pr-4">Every module's <code>destroy()</code> is idempotent and is called from <code>Chronos.destroy()</code></td><td>CHR-19</td></tr>
+    </tbody>
+  </table>
+  <p class="text-sm text-slate-600">Candidate 2 also takes in CHR-06, 07 and 09, and candidate 4 takes in CHR-03 and CHR-14 (see above).</p>
+  <div class="text-sm">
+    <div class="label text-slate-500 mb-1">Sequencing</div>
+    <ol class="list-decimal pl-5 space-y-0.5">
+      <li><strong>Phase 0</strong> — standalone fixes for user-facing defects on today's code. These are CHR-01, 02, 03, 04, 05(a), 06, 15, 16, 18 and 19.</li>
+      <li><strong>Candidate 1</strong> with A, B and E.</li>
+      <li><strong>Candidate 2</strong>, once the CHR-07 and CHR-09 product decisions are made.</li>
+      <li><strong>Candidate 3</strong> with C and D. It needs 1 and B.</li>
+      <li><strong>Candidate 4</strong> at any point after Phase 0. Candidate 5 is optional.</li>
+    </ol>
+  </div>
+</section>
+
+<section id="top-recommendation" class="rounded-xl deep p-10 space-y-3">
+  <div class="label text-emerald-300">Top recommendation</div>
+  <h2 class="font-serif text-3xl"><a href="#alarms" class="underline decoration-emerald-400/50">1 · Give each alarm its own deep module</a></h2>
+  <p class="text-slate-300 max-w-3xl">Five of the last fourteen feature commits were alarm lifecycle work. Each one added fields to <code>Chronos</code>, branches to the pass, and a line to the hand-kept <code>needsTick</code> table. Moving each alarm into its own module puts all of that behind one small interface, and the alarms can then be tested headlessly with a fake instant instead of the minute-long nested Shell. Candidate 2 is the natural next step, because the alarms already receive tracked seconds through the instant.</p>
+  <p class="text-sky-200 max-w-3xl"><span class="label text-sky-300">Amended</span> The recommendation stands, with amendments A, B and E built in from the start. That way the modules ship without the notification-lifecycle and tick-cadence defects the logic review found, and none of the code is ported only to be rewritten. The Phase 0 fixes go first, because they affect users today.</p>
+</section>
+
+</main>
+</body>
+</html>
